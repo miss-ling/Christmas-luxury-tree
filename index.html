@@ -316,7 +316,7 @@
             </div>
             <div class="hint-text" id="music-name">未选择音乐</div>
             <div class="hint-text">用“选择文件夹”一次加载全部照片</div>
-            <div class="hint-text" style="opacity: 0.7; font-size: 8px;">或把照片放在“./images/”里（1.jpg - 30.jpg）</div>
+            <div class="hint-text" style="opacity: 0.7; font-size: 8px;">或把照片放在“./images/”里（01.jpg - 30.jpg）</div>
         </div>
     </div>
 
@@ -360,15 +360,13 @@
                 treeRadius: 8    
             },
             camera: { z: 50 },
-            
+            photos: {
+                capacity: 30
+            },
             preload: {
                 autoScanLocal: true,
-                scanCount: 200, 
-                images: [
-                    './images/ky1.jpg',
-                    './images/ky2.jpg',
-                    './images/ky3.png'
-                ]
+                scanCount: 30,
+                images: []
             }
         };
 
@@ -402,6 +400,7 @@
         let particleSystem = []; 
         let photoMeshGroup = new THREE.Group();
         let photoEntries = [];
+        let pendingPhotoUploads = 0;
         let handLandmarker, video;
         let caneTexture; 
         let snowSystem; // 新增：雪花系统
@@ -445,24 +444,15 @@
 
             if (CONFIG.preload.autoScanLocal) {
                 for (let i = 1; i <= CONFIG.preload.scanCount; i++) {
-                    const pathJpg = `./images/(${i}).jpg`;
-                    const pathPng = `./images/(${i}).png`;
-                    loader.load(pathJpg, 
+                    const index = String(i).padStart(2, '0');
+                    const pathJpg = `./images/${index}.jpg`;
+                    loader.load(pathJpg,
                         (t) => { 
                             t.colorSpace = THREE.SRGBColorSpace; 
                             addPhotoToScene(t, { previewSrc: pathJpg, name: pathJpg });
                         },
                         undefined,
-                        () => {
-                             loader.load(pathPng, 
-                                (t) => { 
-                                    t.colorSpace = THREE.SRGBColorSpace; 
-                                    addPhotoToScene(t, { previewSrc: pathPng, name: pathPng });
-                                },
-                                undefined,
-                                () => {} 
-                             );
-                        }
+                        () => {}
                     );
                 }
             }
@@ -996,19 +986,43 @@
         function handleImageUpload(e) {
             const files = e.target.files;
             if(!files.length) return;
-            
-            Array.from(files).forEach(f => {
-                if (!f.type.startsWith('image/')) return;
+
+            const imageFiles = Array.from(files).filter(f => f.type.startsWith('image/'));
+            const availableSlots = Math.max(
+                0,
+                CONFIG.photos.capacity - photoEntries.length - pendingPhotoUploads
+            );
+            const acceptedFiles = imageFiles.slice(0, availableSlots);
+
+            if (!acceptedFiles.length) {
+                alert(`图片容量已满，最多支持 ${CONFIG.photos.capacity} 张。`);
+                e.target.value = '';
+                return;
+            }
+
+            if (acceptedFiles.length < imageFiles.length) {
+                alert(`当前最多还能添加 ${acceptedFiles.length} 张图片。`);
+            }
+
+            pendingPhotoUploads += acceptedFiles.length;
+            acceptedFiles.forEach(f => {
                 const reader = new FileReader();
                 reader.onload = (ev) => {
                     const src = ev.target.result;
                     new THREE.TextureLoader().load(src, (t) => {
                         t.colorSpace = THREE.SRGBColorSpace;
                         addPhotoToScene(t, { previewSrc: src, name: f.name });
+                        pendingPhotoUploads = Math.max(0, pendingPhotoUploads - 1);
+                    }, undefined, () => {
+                        pendingPhotoUploads = Math.max(0, pendingPhotoUploads - 1);
                     });
-                }
+                };
+                reader.onerror = () => {
+                    pendingPhotoUploads = Math.max(0, pendingPhotoUploads - 1);
+                };
                 reader.readAsDataURL(f);
             });
+            e.target.value = '';
         }
 
         // --- MEDIAPIPE (Adaptive Fix) ---
