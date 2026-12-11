@@ -72,12 +72,16 @@
             align-items: flex-end;
             gap: 10px;
             z-index: 20;
+            max-width: calc(100vw - 60px);
             transition: opacity 0.5s ease;
         }
 
         .btn-group {
             display: flex;
+            flex-wrap: wrap;
+            justify-content: flex-end;
             gap: 10px;
+            max-width: calc(100vw - 60px);
         }
 
         .upload-btn {
@@ -100,6 +104,13 @@
             background: #d4af37; 
             color: #000; 
             box-shadow: 0 0 20px rgba(212, 175, 55, 0.5);
+        }
+
+        .presentation-btn {
+            border-color: rgba(252, 238, 167, 0.75);
+            background: rgba(212, 175, 55, 0.14);
+            color: #fceea7;
+            box-shadow: 0 0 18px rgba(212, 175, 55, 0.18);
         }
         
         .hint-text {
@@ -210,6 +221,48 @@
             padding: 2px 5px;
             pointer-events: none;
         }
+
+        #exit-presentation-btn {
+            position: fixed;
+            top: max(18px, env(safe-area-inset-top));
+            right: max(18px, env(safe-area-inset-right));
+            z-index: 1000;
+            padding: 10px 14px;
+            border: 1px solid rgba(252, 238, 167, 0.45);
+            background: rgba(5, 13, 26, 0.58);
+            color: #fceea7;
+            font-size: 10px;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            cursor: pointer;
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+            backdrop-filter: blur(8px);
+            transition: opacity 0.25s ease, background 0.25s ease;
+        }
+
+        #exit-presentation-btn:hover,
+        #exit-presentation-btn:focus-visible {
+            opacity: 1;
+            background: rgba(212, 175, 55, 0.18);
+            outline: none;
+        }
+
+        body.presentation-mode .controls-wrapper,
+        body.presentation-mode #webcam-wrapper,
+        body.presentation-mode #preview-panel,
+        body.presentation-mode #debug-info {
+            opacity: 0 !important;
+            visibility: hidden !important;
+            pointer-events: none !important;
+        }
+
+        body.presentation-mode #exit-presentation-btn {
+            opacity: 0.28;
+            visibility: visible;
+            pointer-events: auto;
+        }
     </style>
     
     <style>
@@ -259,6 +312,7 @@
                     <input type="file" id="music-input" accept="audio/*">
                 </label>
                 <button class="upload-btn" id="music-btn" disabled>播放音乐</button>
+                <button class="upload-btn presentation-btn" id="presentation-btn" type="button">全屏演示</button>
             </div>
             <div class="hint-text" id="music-name">未选择音乐</div>
             <div class="hint-text">用“选择文件夹”一次加载全部照片</div>
@@ -278,6 +332,7 @@
         <div id="preview-title">预览</div>
         <div id="preview-list"></div>
     </div>
+    <button id="exit-presentation-btn" type="button" aria-label="退出全屏演示">退出全屏</button>
 
     <script type="module">
         import * as THREE from 'three';
@@ -1045,6 +1100,52 @@
             }
         }
 
+        function isPresentationActive() {
+            return Boolean(document.fullscreenElement || document.webkitFullscreenElement || document.body.classList.contains('presentation-mode'));
+        }
+
+        function syncPresentationState() {
+            const fullscreenActive = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+            document.body.classList.toggle('presentation-mode', fullscreenActive);
+        }
+
+        async function enterPresentationMode() {
+            const root = document.documentElement;
+            try {
+                if (root.requestFullscreen) {
+                    await root.requestFullscreen();
+                } else if (root.webkitRequestFullscreen) {
+                    root.webkitRequestFullscreen();
+                } else {
+                    document.body.classList.add('presentation-mode');
+                }
+            } catch (error) {
+                console.warn('无法进入全屏模式', error);
+            }
+        }
+
+        async function exitPresentationMode() {
+            try {
+                if (document.exitFullscreen) {
+                    await document.exitFullscreen();
+                } else if (document.webkitExitFullscreen) {
+                    document.webkitExitFullscreen();
+                } else {
+                    document.body.classList.remove('presentation-mode');
+                }
+            } catch (error) {
+                console.warn('无法退出全屏模式', error);
+            }
+        }
+
+        function togglePresentationMode() {
+            if (isPresentationActive()) {
+                exitPresentationMode();
+            } else {
+                enterPresentationMode();
+            }
+        }
+
         function setupEvents() {
             window.addEventListener('resize', () => {
                 camera.aspect = window.innerWidth / window.innerHeight;
@@ -1074,6 +1175,13 @@
                 const photos = particleSystem.filter(p => p.type === 'PHOTO');
                 if (photos.length) { STATE.mode = 'FOCUS'; STATE.focusTarget = photos[Math.floor(Math.random()*photos.length)].mesh; }
             });
+            const presentationBtn = document.getElementById('presentation-btn');
+            if (presentationBtn) presentationBtn.addEventListener('click', togglePresentationMode);
+            const exitPresentationBtn = document.getElementById('exit-presentation-btn');
+            if (exitPresentationBtn) exitPresentationBtn.addEventListener('click', exitPresentationMode);
+            document.addEventListener('fullscreenchange', syncPresentationState);
+            document.addEventListener('webkitfullscreenchange', syncPresentationState);
+
             window.addEventListener('mousemove', (e) => {
                 const nx = (e.clientX / window.innerWidth - 0.5) * 2;
                 const ny = (e.clientY / window.innerHeight - 0.5) * 2;
@@ -1088,6 +1196,10 @@
                     if (controls) controls.classList.toggle('ui-hidden');
                     const webcam = document.getElementById('webcam-wrapper');
                     if(webcam) webcam.classList.toggle('ui-hidden');
+                }
+                if (e.key.toLowerCase() === 'f' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+                    e.preventDefault();
+                    togglePresentationMode();
                 }
             });
         }
