@@ -326,7 +326,7 @@
         <canvas id="webcam-preview" style="display:none;"></canvas>
     </div>
 
-    <audio id="bg-music" loop preload="auto" style="display:none"></audio>
+    <audio id="bg-music" src="./christmas-music.mp4" loop preload="auto" style="display:none"></audio>
 
     <div id="preview-panel">
         <div id="preview-title">预览</div>
@@ -418,6 +418,7 @@
             loadPredefinedImages();
             setupPostProcessing();
             setupEvents();
+            setupDefaultMusic();
             initMediaPipe().catch(() => {});
             startCameraSimple();
             
@@ -940,6 +941,29 @@
         }
         
         let bgMusic, musicBtn, musicNameEl, currentMusicUrl = null;
+
+        function setupDefaultMusic() {
+            bgMusic = document.getElementById('bg-music');
+            musicBtn = document.getElementById('music-btn');
+            musicNameEl = document.getElementById('music-name');
+            if (!bgMusic || !bgMusic.getAttribute('src')) return;
+            bgMusic.volume = 0.5;
+            bgMusic.loop = true;
+            musicBtn.disabled = false;
+            musicBtn.innerText = '播放音乐';
+            musicNameEl.innerText = '背景音乐已就绪';
+        }
+
+        function playMusic() {
+            if (!bgMusic || !bgMusic.src) return;
+            bgMusic.play().then(() => {
+                musicBtn.innerText = '暂停音乐';
+                musicNameEl.innerText = currentMusicUrl ? musicNameEl.innerText : '正在播放：圣诞背景音乐';
+            }).catch(() => {
+                musicBtn.innerText = '播放音乐';
+            });
+        }
+
         function handleMusicUpload(e) {
             const f = e.target.files && e.target.files[0];
             if (!f) return;
@@ -962,8 +986,7 @@
             musicBtn = document.getElementById('music-btn');
             if (!bgMusic || !bgMusic.src) return;
             if (bgMusic.paused) {
-                bgMusic.play();
-                musicBtn.innerText = '暂停音乐';
+                playMusic();
             } else {
                 bgMusic.pause();
                 musicBtn.innerText = '播放音乐';
