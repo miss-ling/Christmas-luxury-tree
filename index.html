@@ -377,7 +377,22 @@
             focusIndex: -1, 
             focusTarget: null,
             hand: { detected: false, x: 0, y: 0 },
-            rotation: { x: 0, y: 0 } 
+            rotation: { x: 0, y: 0 },
+            gesture: {
+                pinching: false,
+                pinchAnchorX: null,
+                lastSwipeAt: 0,
+                focusHoldUntil: 0
+            }
+        };
+
+        const GESTURE = {
+            pinchStart: 0.42,
+            pinchRelease: 0.55,
+            swipeDistance: 0.1,
+            swipeResetDistance: 0.07,
+            swipeCooldown: 350,
+            focusHold: 900
         };
 
         let scene, camera, renderer, composer;
@@ -901,11 +916,27 @@
             img.alt = entry.name || '照片';
             btn.appendChild(img);
             btn.addEventListener('click', () => {
-                STATE.mode = 'FOCUS';
-                STATE.focusTarget = entry.mesh;
+                showPhotoAt(photoEntries.indexOf(entry));
                 if (entry.src) window.open(entry.src, '_blank', 'noopener');
             });
             list.appendChild(btn);
+        }
+
+        function showPhotoAt(index) {
+            const photos = photoEntries.filter(entry => entry.mesh);
+            if (!photos.length) return false;
+            const normalizedIndex = ((index % photos.length) + photos.length) % photos.length;
+            STATE.mode = 'FOCUS';
+            STATE.focusIndex = normalizedIndex;
+            STATE.focusTarget = photos[normalizedIndex].mesh;
+            return true;
+        }
+
+        function showNextPhoto(step = 1) {
+            const photos = photoEntries.filter(entry => entry.mesh);
+            if (!photos.length) return false;
+            const currentIndex = photos.findIndex(entry => entry.mesh === STATE.focusTarget);
+            return showPhotoAt(currentIndex < 0 ? 0 : currentIndex + step);
         }
         
         let bgMusic, musicBtn, musicNameEl, currentMusicUrl = null;
@@ -1073,29 +1104,65 @@
                 const extensionRatio = avgTipDist / handSize;
                 const pinchRatio = pinchDist / handSize;
 
+                const now = performance.now();
+                const pinchIsActive = pinchRatio < (STATE.gesture.pinching ? GESTURE.pinchRelease : GESTURE.pinchStart);
+                // 摄像头画面是镜像的，转换成屏幕坐标后向左滑动对应数值减小。
+                const pinchCenterX = 1 - ((thumb.x + index.x) / 2);
+
+                if (pinchIsActive) {
+                    if (!STATE.gesture.pinching) {
+                        STATE.gesture.pinching = true;
+                        STATE.gesture.pinchAnchorX = pinchCenterX;
+                        STATE.gesture.lastSwipeAt = now;
+                        STATE.gesture.focusHoldUntil = now + GESTURE.focusHold;
+                        if (STATE.mode !== 'FOCUS' || !STATE.focusTarget) showNextPhoto(1);
+                    } else if (STATE.gesture.pinchAnchorX !== null) {
+                        const deltaX = pinchCenterX - STATE.gesture.pinchAnchorX;
+                        const movingLeft = deltaX < -GESTURE.swipeDistance;
+                        const movedRight = deltaX > GESTURE.swipeResetDistance;
+                        if (movingLeft && now - STATE.gesture.lastSwipeAt > GESTURE.swipeCooldown) {
+                            if (showNextPhoto(1)) {
+                                STATE.gesture.pinchAnchorX = pinchCenterX;
+                                STATE.gesture.lastSwipeAt = now;
+                                STATE.gesture.focusHoldUntil = now + GESTURE.focusHold;
+                            }
+                        } else if (movedRight) {
+                            STATE.gesture.pinchAnchorX = pinchCenterX;
+                        }
+                    }
+
+                    const photoProgress = STATE.focusIndex >= 0 ? ` | 照片：${STATE.focusIndex + 1}/${photoEntries.length}` : '';
+                    debugInfo.innerText = `大小：${handSize.toFixed(2)} | 伸展：${extensionRatio.toFixed(2)} | 捏合：${pinchRatio.toFixed(2)} | 模式：${STATE.mode}${photoProgress}`;
+                    return;
+                }
+
+                if (STATE.gesture.pinching) {
+                    STATE.gesture.pinching = false;
+                    STATE.gesture.pinchAnchorX = null;
+                    STATE.gesture.focusHoldUntil = now + GESTURE.focusHold;
+                }
+
                 // 调试显示
                 debugInfo.innerText = `大小：${handSize.toFixed(2)} | 伸展：${extensionRatio.toFixed(2)} | 捏合：${pinchRatio.toFixed(2)} | 模式：${STATE.mode}`;
 
+                if (now < STATE.gesture.focusHoldUntil) return;
+
                 // 5. 状态判定优化
-                // 优先检查握拳 (Tree)，防止因为大拇指靠近食指而被误判为 Focus
                 if (extensionRatio < 1.5) {
                     // 握拳：变成树 (阈值从 1.4 提高到 1.5，更容易触发)
                     STATE.mode = 'TREE';
                     STATE.focusTarget = null;
-                } else if (pinchRatio < 0.35) {
-                    // 捏合：进入聚焦模式 (仅当没有握拳时才检查)
-                    if (STATE.mode !== 'FOCUS') {
-                        STATE.mode = 'FOCUS';
-                        const photos = particleSystem.filter(p => p.type === 'PHOTO');
-                        if (photos.length) STATE.focusTarget = photos[Math.floor(Math.random()*photos.length)].mesh;
-                    }
+                    STATE.focusIndex = -1;
                 } else if (extensionRatio > 1.7) {
                     // 张开：散开照片
                     STATE.mode = 'SCATTER';
                     STATE.focusTarget = null;
+                    STATE.focusIndex = -1;
                 }
             } else {
                 STATE.hand.detected = false;
+                STATE.gesture.pinching = false;
+                STATE.gesture.pinchAnchorX = null;
                 debugInfo.innerText = "未检测到手";
             }
         }
@@ -1167,13 +1234,12 @@
             const camSel = document.getElementById('camera-select');
             if (camSel) camSel.addEventListener('change', () => startCameraSimple(camSel.value));
             const scatterBtn = document.getElementById('scatter-btn');
-            if (scatterBtn) scatterBtn.addEventListener('click', () => { STATE.mode = 'SCATTER'; STATE.focusTarget = null; });
+            if (scatterBtn) scatterBtn.addEventListener('click', () => { STATE.mode = 'SCATTER'; STATE.focusTarget = null; STATE.focusIndex = -1; });
             const treeBtn = document.getElementById('tree-btn');
-            if (treeBtn) treeBtn.addEventListener('click', () => { STATE.mode = 'TREE'; STATE.focusTarget = null; });
+            if (treeBtn) treeBtn.addEventListener('click', () => { STATE.mode = 'TREE'; STATE.focusTarget = null; STATE.focusIndex = -1; });
             const focusBtn = document.getElementById('focus-btn');
             if (focusBtn) focusBtn.addEventListener('click', () => { 
-                const photos = particleSystem.filter(p => p.type === 'PHOTO');
-                if (photos.length) { STATE.mode = 'FOCUS'; STATE.focusTarget = photos[Math.floor(Math.random()*photos.length)].mesh; }
+                showNextPhoto(1);
             });
             const presentationBtn = document.getElementById('presentation-btn');
             if (presentationBtn) presentationBtn.addEventListener('click', togglePresentationMode);
